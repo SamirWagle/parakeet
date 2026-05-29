@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Parakeet Recorder</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #f6f7f9;
+      color: #17181c;
+    }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+    }
+    main {
+      width: min(760px, 100%);
+      background: #ffffff;
+      border: 1px solid #d9dde5;
+      border-radius: 8px;
+      box-shadow: 0 18px 60px rgba(16, 24, 40, 0.08);
+      padding: 24px;
+    }
+    h1 {
+      margin: 0 0 4px;
+      font-size: 24px;
+      line-height: 1.2;
+      font-weight: 650;
+      letter-spacing: 0;
+    }
+    .meta {
+      margin: 0 0 24px;
+      color: #596171;
+      font-size: 14px;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      margin-bottom: 16px;
+    }
+    button {
+      min-height: 40px;
+      border: 1px solid #c9ced8;
+      border-radius: 6px;
+      background: #ffffff;
+      color: #17181c;
+      padding: 0 14px;
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.primary {
+      border-color: #1769e0;
+      background: #1769e0;
+      color: #ffffff;
+    }
+    button.danger {
+      border-color: #c73535;
+      background: #c73535;
+      color: #ffffff;
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .status {
+      min-height: 22px;
+      color: #596171;
+      font-size: 14px;
+      margin: 8px 0 16px;
+    }
+    audio {
+      width: 100%;
+      margin: 8px 0 18px;
+    }
+    textarea, input {
+      width: 100%;
+      box-sizing: border-box;
+      border: 1px solid #c9ced8;
+      border-radius: 6px;
+      background: #ffffff;
+      color: #17181c;
+      font: inherit;
+    }
+    input {
+      height: 40px;
+      padding: 0 10px;
+      margin: 6px 0 14px;
+    }
+    textarea {
+      min-height: 180px;
+      padding: 12px;
+      resize: vertical;
+      line-height: 1.45;
+    }
+    label {
+      display: block;
+      color: #3d4451;
+      font-size: 13px;
+      font-weight: 650;
+      margin-top: 10px;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        background: #101114;
+        color: #f4f6f8;
+      }
+      main, button, textarea, input {
+        background: #171a20;
+        color: #f4f6f8;
+        border-color: #343a46;
+      }
+      .meta, .status {
+        color: #a7afbd;
+      }
+      label {
+        color: #d3d8e2;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Parakeet Recorder</h1>
+    <p class="meta">Record locally in the browser and transcribe with the local OpenAI-compatible endpoint.</p>
+
+    <div class="controls">
+      <button id="startBtn" class="primary" type="button">Start recording</button>
+      <button id="stopBtn" class="danger" type="button" disabled>Stop</button>
+      <button id="sendBtn" type="button" disabled>Transcribe</button>
+      <button id="clearBtn" type="button">Clear</button>
+    </div>
+
+    <div id="status" class="status">Idle</div>
+    <audio id="player" controls></audio>
+
+    <label for="transcript">Transcript</label>
+    <textarea id="transcript" readonly placeholder="Transcription will appear here"></textarea>
+  </main>
+
+  <script>
+    const startBtn = document.getElementById("startBtn");
+    const stopBtn = document.getElementById("stopBtn");
+    const sendBtn = document.getElementById("sendBtn");
+    const clearBtn = document.getElementById("clearBtn");
+    const statusEl = document.getElementById("status");
+    const player = document.getElementById("player");
+    const transcript = document.getElementById("transcript");
+
+    let recorder = null;
+    let chunks = [];
+    let audioBlob = null;
+    let stream = null;
+
+    function setStatus(text) {
+      statusEl.textContent = text;
+    }
+
+    function pickMimeType() {
+      const candidates = [
+        "audio/webm;codecs=opus",
+        "audio/webm",
+        "audio/ogg;codecs=opus",
+        "audio/mp4"
+      ];
+      return candidates.find((type) => MediaRecorder.isTypeSupported(type)) || "";
+    }
+
+    startBtn.addEventListener("click", async () => {
+      try {
+        chunks = [];
+        audioBlob = null;
+        transcript.value = "";
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const mimeType = pickMimeType();
+        recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+        recorder.ondataavailable = (event) => {
+          if (event.data.size > 0) chunks.push(event.data);
+        };
+        recorder.onstop = () => {
+          audioBlob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+          player.src = URL.createObjectURL(audioBlob);
+          sendBtn.disabled = false;
+          startBtn.disabled = false;
+          stopBtn.disabled = true;
+          stream.getTracks().forEach((track) => track.stop());
+          setStatus(`Recorded ${(audioBlob.size / 1024).toFixed(1)} KB`);
+        };
+        recorder.start();
+        startBtn.disabled = true;
+        stopBtn.disabled = false;
+        sendBtn.disabled = true;
+        setStatus("Recording...");
+      } catch (error) {
+        setStatus(`Microphone error: ${error.message}`);
+      }
+    });
+
+    stopBtn.addEventListener("click", () => {
+      if (recorder && recorder.state !== "inactive") {
+        recorder.stop();
+      }
+    });
+
+    sendBtn.addEventListener("click", async () => {
+      if (!audioBlob) return;
+      sendBtn.disabled = true;
+      setStatus("Transcribing...");
+
+      const extension = audioBlob.type.includes("ogg") ? "ogg" : audioBlob.type.includes("mp4") ? "m4a" : "webm";
+      const form = new FormData();
+      form.append("file", audioBlob, `recording.${extension}`);
+      form.append("model", "whisper-1");
+      form.append("response_format", "json");
+
+      try {
+        const response = await fetch("/v1/audio/transcriptions", {
+          method: "POST",
+          body: form,
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          throw new Error(data.error?.message || `HTTP ${response.status}`);
+        }
+        transcript.value = data.text || "";
+        setStatus("Done");
+      } catch (error) {
+        setStatus(`Transcription error: ${error.message}`);
+      } finally {
+        sendBtn.disabled = false;
+      }
+    });
+
+    clearBtn.addEventListener("click", () => {
+      chunks = [];
+      audioBlob = null;
+      transcript.value = "";
+      player.removeAttribute("src");
+      player.load();
+      sendBtn.disabled = true;
+      setStatus("Idle");
+    });
+  </script>
+</body>
+</html>
